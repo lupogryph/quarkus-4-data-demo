@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="fr">
+<head>
+  <meta charset="UTF-8"/>
+  <title>Mini Trading</title>
+  <style>
+    body { font-family: sans-serif; max-width: 760px; margin: 2em auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: .4em; border-bottom: 1px solid #ddd; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    .up { color: #0a0; } .down { color: #c00; }
+    #banner { padding: .6em; margin: 1em 0; background: #eef; }
+    #banner.lost { background: #fdd; font-weight: bold; }
+    #error { color: #c00; min-height: 1.2em; }
+    input[type=number] { width: 5em; }
+  </style>
+</head>
+<body>
+  <h1>Mini Trading</h1>
+  <div id="banner"></div>
+  <p>Liquidités : <b id="cash"></b> CHF — Valeur totale : <b id="total"></b> CHF</p>
+  <p>
+    Quantité : <input id="qty" type="number" min="1" value="1"/>
+    <button id="start" onclick="call('start')">Démarrer la partie</button>
+    <button onclick="call('reset')">Nouvelle partie</button>
+  </p>
+  <div id="error"></div>
+  <table>
+    <thead><tr><th>Action</th><th>Cours (CHF)</th><th>Var.</th><th>Historique</th><th>Possédées</th><th></th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <script>
+  //<![CDATA[
+  const $ = id => document.getElementById(id);
+  const fmt = n => n.toLocaleString('fr-CH', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+
+  async function call(path) {
+    $('error').textContent = '';
+    const r = await fetch('/api/' + path, {method: 'POST'});
+    if (!r.ok) $('error').textContent = (await r.text()) || r.statusText;
+  }
+  const trade = (action, symbol) => call(action + '/' + symbol + '/' + (parseInt($('qty').value) || 0));
+
+  function chart(h, up) {
+    const W = 120, H = 30, svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', W);
+    svg.setAttribute('height', H);
+    const min = Math.min(...h), span = (Math.max(...h) - min) || 1;
+    const line = document.createElementNS(svg.namespaceURI, 'polyline');
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', up ? '#0a0' : '#c00');
+    line.setAttribute('points', h.map((v, i) =>
+      (h.length > 1 ? i * W / (h.length - 1) : 0) + ',' + (H - 2 - (v - min) / span * (H - 4))).join(' '));
+    svg.appendChild(line);
+    return svg;
+  }
+
+  function render(s) {
+    $('cash').textContent = fmt(s.cash);
+    $('total').textContent = fmt(s.total);
+    $('start').disabled = s.started;
+    const b = $('banner');
+    b.className = s.lost ? 'lost' : '';
+    b.textContent = s.lost ? 'Perdu : votre patrimoine est tombé à 0 CHF.'
+      : s.started ? 'Partie en cours : les cours changent toutes les 5 secondes.'
+      : 'Répartissez vos 10 000 CHF en achetant des actions, puis démarrez la partie.';
+    $('rows').replaceChildren(...s.stocks.map(x => {
+      const tr = document.createElement('tr');
+      const cls = x.change >= 0 ? 'up' : 'down';
+      tr.innerHTML = '<td></td><td></td><td class="' + cls + '"></td><td></td><td></td><td></td>';
+      const c = tr.children;
+      c[0].textContent = x.symbol + ' – ' + x.name;
+      c[1].textContent = fmt(x.price);
+      c[2].textContent = (x.change > 0 ? '+' : '') + fmt(x.change) + ' %';
+      c[3].appendChild(chart(x.history, x.change >= 0));
+      c[4].textContent = x.owned;
+      for (const [label, action] of [['Acheter', 'buy'], ['Vendre', 'sell']]) {
+        const btn = document.createElement('button');
+        btn.textContent = label;
+        btn.disabled = s.lost;
+        btn.onclick = () => trade(action, x.symbol);
+        c[5].appendChild(btn);
+      }
+      return tr;
+    }));
+  }
+
+  new EventSource('/api/stream').onmessage = e => render(JSON.parse(e.data));
+  //]]>
+  </script>
+</body>
+</html>
